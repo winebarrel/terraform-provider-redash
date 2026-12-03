@@ -1,9 +1,14 @@
 package test
 
 import (
+	"context"
+	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	redashgo "github.com/winebarrel/redash-go/v2"
 )
 
 func TestAccAlertDestinations_basic(t *testing.T) {
@@ -31,6 +36,147 @@ func TestAccAlertDestinations_basic(t *testing.T) {
 	})
 }
 
+func TestAccAlertDestination_optionsWriteOnly(t *testing.T) {
+	const addr = "redash_alert_destination.my_dest_write_only"
+
+	resource.Test(t, resource.TestCase{
+		ProviderFactories: testAccProviderFactories,
+		PreCheck:          func() { testAccPreCheck(t) },
+		Steps: []resource.TestStep{
+			{
+				Config: testAccAlertDestinationConfigWriteOnly,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "name", "my-dest-write-only"),
+					resource.TestCheckResourceAttr(addr, "type", "slack"),
+					resource.TestCheckResourceAttr(addr, "options_wo_version", "1"),
+					testAccCheckOptionsNotInState(addr, "supersecret-webhook"),
+					testAccCheckAPIAlertDestination(addr, map[string]string{
+						"url":      "--------",
+						"username": "Redash",
+						"channel":  "#alerts",
+					}),
+				),
+			},
+			{
+				Config:   testAccAlertDestinationConfigWriteOnly,
+				PlanOnly: true,
+			},
+			{
+				// Redash does not return options_wo, and import records the API
+				// options, so skip the option attributes.
+				ResourceName:            addr,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"options", "options_wo", "options_wo_version"},
+			},
+			{
+				// A new options_wo value with the same version must not plan a replace.
+				Config:   testAccAlertDestinationConfigWriteOnlyUnchangedVersion,
+				PlanOnly: true,
+			},
+			{
+				Config: testAccAlertDestinationConfigWriteOnly2,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "options_wo_version", "2"),
+					testAccCheckOptionsNotInState(addr, "supersecret-webhook", "supersecret-webhook2"),
+					testAccCheckAPIAlertDestination(addr, map[string]string{
+						"url":      "--------",
+						"username": "Redash",
+						"channel":  "#alerts2",
+					}),
+				),
+			},
+		},
+	})
+}
+
+func TestAccAlertDestination_optionsToWriteOnly(t *testing.T) {
+	const addr = "redash_alert_destination.my_dest_migrate"
+
+	resource.Test(t, resource.TestCase{
+		ProviderFactories: testAccProviderFactories,
+		PreCheck:          func() { testAccPreCheck(t) },
+		Steps: []resource.TestStep{
+			{
+				Config: testAccAlertDestinationConfigMigrateOptions("supersecret-webhook"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "options", `{"channel":"#alerts","url":"https://example.com/slack-webhook/supersecret-webhook","username":"Redash"}`),
+				),
+			},
+			{
+				// The API masks the webhook URL. The state must keep the
+				// configured value, so the same config yields an empty plan.
+				Config:   testAccAlertDestinationConfigMigrateOptions("supersecret-webhook"),
+				PlanOnly: true,
+			},
+			{
+				// Switching from options to options_wo removes options from the state.
+				Config: testAccAlertDestinationConfigMigrateWriteOnly,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "options_wo_version", "1"),
+					testAccCheckOptionsNotInState(addr, "supersecret-webhook", "supersecret-webhook2"),
+					testAccCheckAPIAlertDestination(addr, map[string]string{
+						"url":      "--------",
+						"username": "Redash",
+						"channel":  "#alerts2",
+					}),
+				),
+			},
+			{
+				Config:   testAccAlertDestinationConfigMigrateWriteOnly,
+				PlanOnly: true,
+			},
+			{
+				// Switching back to options stores options in the state again.
+				Config: testAccAlertDestinationConfigMigrateOptions("supersecret-webhook3"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "options", `{"channel":"#alerts","url":"https://example.com/slack-webhook/supersecret-webhook3","username":"Redash"}`),
+				),
+			},
+			{
+				Config:   testAccAlertDestinationConfigMigrateOptions("supersecret-webhook3"),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+func testAccCheckAPIAlertDestination(addr string, want map[string]string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[addr]
+		if !ok {
+			return fmt.Errorf("not found: %s", addr)
+		}
+
+		id, err := strconv.Atoi(rs.Primary.ID)
+		if err != nil {
+			return err
+		}
+
+		client, err := redashgo.NewClient(testAccRedashURL, testAccRedashAPIKey)
+		if err != nil {
+			return err
+		}
+
+		dest, err := client.GetDestination(context.Background(), id)
+		if err != nil {
+			return err
+		}
+
+		for key, wantValue := range want {
+			got, ok := dest.Options[key]
+			if !ok {
+				return fmt.Errorf("options.%s missing in %#v", key, dest.Options)
+			}
+			if fmt.Sprint(got) != wantValue {
+				return fmt.Errorf("options.%s = %#v, want %q", key, got, wantValue)
+			}
+		}
+
+		return nil
+	}
+}
+
 const testAccAlertDestinationConfigBasic = `
 resource "redash_alert_destination" "my_dest" {
   name = "my-dest"
@@ -48,5 +194,71 @@ resource "redash_alert_destination" "my_dest" {
   options = jsonencode({
     addresses = "bar@example.com"
   })
+}
+`
+
+const testAccAlertDestinationConfigWriteOnly = `
+resource "redash_alert_destination" "my_dest_write_only" {
+  name = "my-dest-write-only"
+  type = "slack"
+  options_wo = jsonencode({
+    url      = "https://example.com/slack-webhook/supersecret-webhook"
+    username = "Redash"
+    channel  = "#alerts"
+  })
+  options_wo_version = 1
+}
+`
+
+const testAccAlertDestinationConfigWriteOnlyUnchangedVersion = `
+resource "redash_alert_destination" "my_dest_write_only" {
+  name = "my-dest-write-only"
+  type = "slack"
+  options_wo = jsonencode({
+    url      = "https://example.com/slack-webhook/supersecret-webhook2"
+    username = "Redash"
+    channel  = "#alerts2"
+  })
+  options_wo_version = 1
+}
+`
+
+const testAccAlertDestinationConfigWriteOnly2 = `
+resource "redash_alert_destination" "my_dest_write_only" {
+  name = "my-dest-write-only"
+  type = "slack"
+  options_wo = jsonencode({
+    url      = "https://example.com/slack-webhook/supersecret-webhook2"
+    username = "Redash"
+    channel  = "#alerts2"
+  })
+  options_wo_version = 2
+}
+`
+
+func testAccAlertDestinationConfigMigrateOptions(webhookSecret string) string {
+	return fmt.Sprintf(`
+resource "redash_alert_destination" "my_dest_migrate" {
+  name = "my-dest-migrate"
+  type = "slack"
+  options = jsonencode({
+    url      = "https://example.com/slack-webhook/%s"
+    username = "Redash"
+    channel  = "#alerts"
+  })
+}
+`, webhookSecret)
+}
+
+const testAccAlertDestinationConfigMigrateWriteOnly = `
+resource "redash_alert_destination" "my_dest_migrate" {
+  name = "my-dest-migrate"
+  type = "slack"
+  options_wo = jsonencode({
+    url      = "https://example.com/slack-webhook/supersecret-webhook2"
+    username = "Redash"
+    channel  = "#alerts2"
+  })
+  options_wo_version = 1
 }
 `
