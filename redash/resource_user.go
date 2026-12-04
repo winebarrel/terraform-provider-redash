@@ -28,6 +28,11 @@ func resourceUser() *schema.Resource {
 				Type:     schema.TypeString,
 				Required: true,
 			},
+			"disable_on_destroy": {
+				Description: "Disable the user on destroy instead of deleting it. Redash refuses to delete a user who has already logged in, so destroy fails for such users unless this is set.",
+				Type:        schema.TypeBool,
+				Optional:    true,
+			},
 		},
 	}
 }
@@ -84,6 +89,11 @@ func readUser0(ctx context.Context, d *schema.ResourceData, meta any) error {
 }
 
 func updateUser(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	// disable_on_destroy only takes effect on destroy.
+	if !d.HasChangesExcept("disable_on_destroy") {
+		return nil
+	}
+
 	id, _ := strconv.Atoi(d.Id())
 	client := meta.(*providerMeta).client
 
@@ -104,7 +114,12 @@ func deleteUser(ctx context.Context, d *schema.ResourceData, meta any) diag.Diag
 	id, _ := strconv.Atoi(d.Id())
 	client := meta.(*providerMeta).client
 
-	err := client.DeleteUser(ctx, id)
+	var err error
+	if d.Get("disable_on_destroy").(bool) {
+		_, err = client.DisableUser(ctx, id)
+	} else {
+		err = client.DeleteUser(ctx, id)
+	}
 	if err != nil {
 		return diag.FromErr(err)
 	}
