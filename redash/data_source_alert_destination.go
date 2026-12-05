@@ -39,7 +39,14 @@ func readAlertDestinationByName(ctx context.Context, d *schema.ResourceData, met
 	for _, dest := range dests {
 		if dest.Name == name {
 			d.SetId(strconv.Itoa(dest.ID))
-			return readAlertDestination(ctx, d, meta)
+			// Always store options here. The resource read skips that when
+			// options is unset, so options_wo credentials stay out of state.
+			err := readAlertDestination0(ctx, d, meta, true)
+			if err != nil {
+				return diag.FromErr(err)
+			}
+
+			return nil
 		}
 	}
 

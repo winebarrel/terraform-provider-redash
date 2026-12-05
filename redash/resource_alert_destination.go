@@ -30,10 +30,28 @@ func resourceAlertDestination() *schema.Resource {
 				ForceNew: true,
 			},
 			"options": {
-				Description: "Alert Destination options (JSON string). Use `jsonencode()`.",
-				Type:        schema.TypeString,
-				Optional:    true,
-				ForceNew:    true,
+				Description:   "Alert Destination options (JSON string). Use `jsonencode()`. Stored in Terraform state. Conflicts with `options_wo` and `options_wo_version`.",
+				Type:          schema.TypeString,
+				Optional:      true,
+				ForceNew:      true,
+				ConflictsWith: []string{"options_wo", "options_wo_version"},
+			},
+			"options_wo": {
+				Description:   "Alert Destination options (JSON string) that are not stored in Terraform state. Use `jsonencode()`. Use this instead of `options` when the JSON contains credentials (e.g. a Slack webhook URL). Conflicts with `options`. Pair with `options_wo_version`. Changing this value alone does not update the destination; increment `options_wo_version` to recreate it. Redash does not return secret values, so they are not refreshed into state.",
+				Type:          schema.TypeString,
+				Optional:      true,
+				WriteOnly:     true,
+				Sensitive:     true,
+				RequiredWith:  []string{"options_wo_version"},
+				ConflictsWith: []string{"options"},
+			},
+			"options_wo_version": {
+				Description:   "Version of `options_wo`, stored in Terraform state. Increment this when `options_wo` should be applied. Required with `options_wo`. Conflicts with `options`. Changing this forces a new resource.",
+				Type:          schema.TypeInt,
+				Optional:      true,
+				ForceNew:      true,
+				RequiredWith:  []string{"options_wo"},
+				ConflictsWith: []string{"options"},
 			},
 		},
 	}
@@ -47,13 +65,11 @@ func createAlertDestination(ctx context.Context, d *schema.ResourceData, meta an
 		Type: d.Get("type").(string),
 	}
 
-	if v, ok := d.GetOk("options"); ok {
-		options := map[string]any{}
-		err := json.Unmarshal([]byte(v.(string)), &options)
-		if err != nil {
-			return diag.FromErr(err)
-		}
-
+	options, ok, diags := dataSourceOptions(d)
+	if diags.HasError() {
+		return diags
+	}
+	if ok {
 		input.Options = options
 	}
 
@@ -68,7 +84,11 @@ func createAlertDestination(ctx context.Context, d *schema.ResourceData, meta an
 }
 
 func readAlertDestination(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
-	err := readAlertDestination0(ctx, d, meta)
+	// Refresh does not include write-only values. When options is unset, leave
+	// it unset so options_wo is not copied from the API into state.
+	_, storeOptions := d.GetOk("options")
+
+	err := readAlertDestination0(ctx, d, meta, storeOptions)
 	if err != nil {
 		// Redash answers GET /api/destinations/:id with 500, not 404, for a
 		// deleted destination, so check the list before dropping it.
@@ -83,7 +103,7 @@ func readAlertDestination(ctx context.Context, d *schema.ResourceData, meta any)
 	return nil
 }
 
-func readAlertDestination0(ctx context.Context, d *schema.ResourceData, meta any) error {
+func readAlertDestination0(ctx context.Context, d *schema.ResourceData, meta any, storeOptions bool) error {
 	id, err := strconv.Atoi(d.Id())
 	if err != nil {
 		return err
@@ -97,6 +117,27 @@ func readAlertDestination0(ctx context.Context, d *schema.ResourceData, meta any
 
 	d.Set("name", dest.Name) //nolint:errcheck
 	d.Set("type", dest.Type) //nolint:errcheck
+
+	if !storeOptions {
+		return nil
+	}
+
+	// The API masks secret values with a placeholder. Writing the placeholder
+	// to the state would cause permanent drift against the configuration, so
+	// keep the values already in the state for masked keys.
+	if v, ok := d.GetOk("options"); ok {
+		stateOptions := map[string]any{}
+
+		if err := json.Unmarshal([]byte(v.(string)), &stateOptions); err == nil {
+			for key, value := range dest.Options {
+				if value == secretPlaceholder {
+					if stateValue, ok := stateOptions[key]; ok {
+						dest.Options[key] = stateValue
+					}
+				}
+			}
+		}
+	}
 
 	options, err := json.Marshal(dest.Options)
 	if err != nil {
@@ -123,7 +164,8 @@ func deleteAlertDestination(ctx context.Context, d *schema.ResourceData, meta an
 }
 
 func importAlertDestination(ctx context.Context, d *schema.ResourceData, meta any) ([]*schema.ResourceData, error) {
-	err := readAlertDestination0(ctx, d, meta)
+	// Import records the API options, including masked secrets.
+	err := readAlertDestination0(ctx, d, meta, true)
 	if err != nil {
 		return nil, err
 	}
