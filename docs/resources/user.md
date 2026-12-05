@@ -27,6 +27,10 @@ resource "redash_user" "jhons" {
 - `email` (String)
 - `name` (String)
 
+### Optional
+
+- `disable_on_destroy` (Boolean) Disable the user on destroy instead of deleting it. Redash refuses to delete a user who has already logged in, so destroy fails for such users unless this is set.
+
 ### Read-Only
 
 - `id` (String) The ID of this resource.
