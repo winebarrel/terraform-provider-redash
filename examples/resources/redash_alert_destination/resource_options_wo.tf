@@ -7,6 +7,6 @@ resource "redash_alert_destination" "slack" {
     username = "Redash"
     channel  = "#alerts"
   })
-  # Stored in state. Increment this to recreate with a new options_wo value.
+  # Stored in state. Increment this to apply a new options_wo value.
   options_wo_version = 1
 }
