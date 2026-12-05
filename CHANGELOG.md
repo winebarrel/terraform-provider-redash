@@ -3,6 +3,7 @@
 ### Added
 
 * Add `options_wo` and `options_wo_version` to `redash_alert_destination`. `options_wo` is a write-only argument, so credentials such as a Slack webhook URL are not stored in the state. Requires Terraform 1.11 or later. [pull#249](https://github.com/winebarrel/terraform-provider-redash/pull/249)
+* Add `disable_on_destroy` to `redash_user`. When true, destroy disables the user instead of deleting it. Redash refuses to delete a user who has already logged in. [pull#250](https://github.com/winebarrel/terraform-provider-redash/pull/250)
 
 ### Changed
 
