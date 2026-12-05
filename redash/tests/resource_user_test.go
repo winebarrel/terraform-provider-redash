@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	redashgo "github.com/winebarrel/redash-go/v2"
@@ -50,6 +51,9 @@ resource "redash_user" "my_user" {
 
 func TestAccUser_disableOnDestroy(t *testing.T) {
 	var id string
+	// A disabled user keeps its email in Redash, so use a new email on each
+	// run. Otherwise the next run fails with "Email already taken."
+	email := fmt.Sprintf("janes-%s@my.example.com", acctest.RandString(8))
 
 	resource.Test(t, resource.TestCase{
 		ProviderFactories: testAccProviderFactories,
@@ -78,7 +82,7 @@ func TestAccUser_disableOnDestroy(t *testing.T) {
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: testAccUserConfigDisableOnDestroy,
+				Config: testAccUserConfigDisableOnDestroy(email),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("redash_user.my_user", "disable_on_destroy", "true"),
 					func(s *terraform.State) error {
@@ -91,10 +95,12 @@ func TestAccUser_disableOnDestroy(t *testing.T) {
 	})
 }
 
-const testAccUserConfigDisableOnDestroy = `
+func testAccUserConfigDisableOnDestroy(email string) string {
+	return fmt.Sprintf(`
 resource "redash_user" "my_user" {
 	name               = "Jane Smith"
-	email              = "janes@my.example.com"
+	email              = "%s"
 	disable_on_destroy = true
 }
-`
+`, email)
+}
