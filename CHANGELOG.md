@@ -1,3 +1,13 @@
+## [1.20.0] - 2026-12-05
+
+### Added
+
+* Add `options_wo` and `options_wo_version` to `redash_alert_destination`. `options_wo` is a write-only argument, so credentials such as a Slack webhook URL are not stored in the state. Requires Terraform 1.11 or later. [pull#249](https://github.com/winebarrel/terraform-provider-redash/pull/249)
+
+### Fixed
+
+* Fix `redash_alert_destination` storing the masked value (`--------`) that Redash returns for secret options such as a Slack webhook URL. The plan always showed a diff and replaced the destination. The state now keeps the configured value. [pull#249](https://github.com/winebarrel/terraform-provider-redash/pull/249)
+
 ## [1.19.0] - 2026-11-12
 
 ### Fixed
