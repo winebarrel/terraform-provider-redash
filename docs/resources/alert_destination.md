@@ -32,7 +32,7 @@ resource "redash_alert_destination" "slack" {
     username = "Redash"
     channel  = "#alerts"
   })
-  # Stored in state. Increment this to recreate with a new options_wo value.
+  # Stored in state. Increment this to apply a new options_wo value.
   options_wo_version = 1
 }
 ```
@@ -50,8 +50,8 @@ resource "redash_alert_destination" "slack" {
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
 - `options` (String) Alert Destination options (JSON string). Use `jsonencode()`. Stored in Terraform state. Conflicts with `options_wo` and `options_wo_version`.
-- `options_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alert Destination options (JSON string) that are not stored in Terraform state. Use `jsonencode()`. Use this instead of `options` when the JSON contains credentials (e.g. a Slack webhook URL). Conflicts with `options`. Pair with `options_wo_version`. Changing this value alone does not update the destination; increment `options_wo_version` to recreate it. Redash does not return secret values, so they are not refreshed into state.
-- `options_wo_version` (Number) Version of `options_wo`, stored in Terraform state. Increment this when `options_wo` should be applied. Required with `options_wo`. Conflicts with `options`. Changing this forces a new resource.
+- `options_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Alert Destination options (JSON string) that are not stored in Terraform state. Use `jsonencode()`. Use this instead of `options` when the JSON contains credentials (e.g. a Slack webhook URL). Conflicts with `options`. Pair with `options_wo_version`. Changing this value alone does not update the destination; increment `options_wo_version` to apply it. Redash does not return secret values, so they are not refreshed into state.
+- `options_wo_version` (Number) Version of `options_wo`, stored in Terraform state. Increment this when `options_wo` should be applied. Required with `options_wo`. Conflicts with `options`.
 
 ### Read-Only
 

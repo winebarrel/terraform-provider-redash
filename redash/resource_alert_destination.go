@@ -14,6 +14,7 @@ func resourceAlertDestination() *schema.Resource {
 	return &schema.Resource{
 		CreateContext: createAlertDestination,
 		ReadContext:   readAlertDestination,
+		UpdateContext: updateAlertDestination,
 		DeleteContext: deleteAlertDestination,
 		Importer: &schema.ResourceImporter{
 			StateContext: importAlertDestination,
@@ -22,7 +23,6 @@ func resourceAlertDestination() *schema.Resource {
 			"name": {
 				Type:     schema.TypeString,
 				Required: true,
-				ForceNew: true,
 			},
 			"type": {
 				Type:     schema.TypeString,
@@ -33,11 +33,10 @@ func resourceAlertDestination() *schema.Resource {
 				Description:   "Alert Destination options (JSON string). Use `jsonencode()`. Stored in Terraform state. Conflicts with `options_wo` and `options_wo_version`.",
 				Type:          schema.TypeString,
 				Optional:      true,
-				ForceNew:      true,
 				ConflictsWith: []string{"options_wo", "options_wo_version"},
 			},
 			"options_wo": {
-				Description:   "Alert Destination options (JSON string) that are not stored in Terraform state. Use `jsonencode()`. Use this instead of `options` when the JSON contains credentials (e.g. a Slack webhook URL). Conflicts with `options`. Pair with `options_wo_version`. Changing this value alone does not update the destination; increment `options_wo_version` to recreate it. Redash does not return secret values, so they are not refreshed into state.",
+				Description:   "Alert Destination options (JSON string) that are not stored in Terraform state. Use `jsonencode()`. Use this instead of `options` when the JSON contains credentials (e.g. a Slack webhook URL). Conflicts with `options`. Pair with `options_wo_version`. Changing this value alone does not update the destination; increment `options_wo_version` to apply it. Redash does not return secret values, so they are not refreshed into state.",
 				Type:          schema.TypeString,
 				Optional:      true,
 				WriteOnly:     true,
@@ -46,10 +45,9 @@ func resourceAlertDestination() *schema.Resource {
 				ConflictsWith: []string{"options"},
 			},
 			"options_wo_version": {
-				Description:   "Version of `options_wo`, stored in Terraform state. Increment this when `options_wo` should be applied. Required with `options_wo`. Conflicts with `options`. Changing this forces a new resource.",
+				Description:   "Version of `options_wo`, stored in Terraform state. Increment this when `options_wo` should be applied. Required with `options_wo`. Conflicts with `options`.",
 				Type:          schema.TypeInt,
 				Optional:      true,
-				ForceNew:      true,
 				RequiredWith:  []string{"options_wo"},
 				ConflictsWith: []string{"options"},
 			},
@@ -147,6 +145,45 @@ func readAlertDestination0(ctx context.Context, d *schema.ResourceData, meta any
 	d.Set("options", string(options)) //nolint:errcheck
 
 	return nil
+}
+
+func updateAlertDestination(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	id, _ := strconv.Atoi(d.Id())
+	client := meta.(*providerMeta).client
+
+	input := &redashgo.UpdateDestinationInput{
+		Name: d.Get("name").(string),
+		Type: d.Get("type").(string),
+	}
+
+	// Send options_wo whenever it is configured, as redash_data_source does.
+	// options_wo itself never shows a plan diff; options_wo_version is the
+	// stored trigger for applying a new value.
+	options, ok, diags := dataSourceOptions(d)
+	if diags.HasError() {
+		return diags
+	}
+
+	if !ok {
+		// Redash requires options on update. When neither options nor
+		// options_wo is configured, send back the current options. The API
+		// keeps the stored secret when it receives the masked placeholder.
+		dest, err := client.GetDestination(ctx, id)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+
+		options = dest.Options
+	}
+
+	input.Options = options
+
+	_, err := client.UpdateDestination(ctx, id, input)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+
+	return readAlertDestination(ctx, d, meta)
 }
 
 func deleteAlertDestination(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {

@@ -38,6 +38,7 @@ func TestAccAlertDestinations_basic(t *testing.T) {
 
 func TestAccAlertDestination_optionsWriteOnly(t *testing.T) {
 	const addr = "redash_alert_destination.my_dest_write_only"
+	var id string
 
 	resource.Test(t, resource.TestCase{
 		ProviderFactories: testAccProviderFactories,
@@ -49,6 +50,7 @@ func TestAccAlertDestination_optionsWriteOnly(t *testing.T) {
 					resource.TestCheckResourceAttr(addr, "name", "my-dest-write-only"),
 					resource.TestCheckResourceAttr(addr, "type", "slack"),
 					resource.TestCheckResourceAttr(addr, "options_wo_version", "1"),
+					testAccCaptureID(addr, &id),
 					testAccCheckOptionsNotInState(addr, "supersecret-webhook"),
 					testAccCheckAPIAlertDestination(addr, map[string]string{
 						"url":      "--------",
@@ -75,10 +77,25 @@ func TestAccAlertDestination_optionsWriteOnly(t *testing.T) {
 				PlanOnly: true,
 			},
 			{
+				// A new options_wo_version updates the destination in place.
 				Config: testAccAlertDestinationConfigWriteOnly2,
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(addr, "options_wo_version", "2"),
+					testAccCheckIDUnchanged(addr, &id),
 					testAccCheckOptionsNotInState(addr, "supersecret-webhook", "supersecret-webhook2"),
+					testAccCheckAPIAlertDestination(addr, map[string]string{
+						"url":      "--------",
+						"username": "Redash",
+						"channel":  "#alerts2",
+					}),
+				),
+			},
+			{
+				// Renaming updates the destination in place and keeps the secret.
+				Config: testAccAlertDestinationConfigWriteOnly2Renamed,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "name", "my-dest-write-only-renamed"),
+					testAccCheckIDUnchanged(addr, &id),
 					testAccCheckAPIAlertDestination(addr, map[string]string{
 						"url":      "--------",
 						"username": "Redash",
@@ -92,6 +109,7 @@ func TestAccAlertDestination_optionsWriteOnly(t *testing.T) {
 
 func TestAccAlertDestination_optionsToWriteOnly(t *testing.T) {
 	const addr = "redash_alert_destination.my_dest_migrate"
+	var id string
 
 	resource.Test(t, resource.TestCase{
 		ProviderFactories: testAccProviderFactories,
@@ -101,6 +119,7 @@ func TestAccAlertDestination_optionsToWriteOnly(t *testing.T) {
 				Config: testAccAlertDestinationConfigMigrateOptions("supersecret-webhook"),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(addr, "options", `{"channel":"#alerts","url":"https://example.com/slack-webhook/supersecret-webhook","username":"Redash"}`),
+					testAccCaptureID(addr, &id),
 				),
 			},
 			{
@@ -114,6 +133,7 @@ func TestAccAlertDestination_optionsToWriteOnly(t *testing.T) {
 				Config: testAccAlertDestinationConfigMigrateWriteOnly,
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(addr, "options_wo_version", "1"),
+					testAccCheckIDUnchanged(addr, &id),
 					testAccCheckOptionsNotInState(addr, "supersecret-webhook", "supersecret-webhook2"),
 					testAccCheckAPIAlertDestination(addr, map[string]string{
 						"url":      "--------",
@@ -131,6 +151,11 @@ func TestAccAlertDestination_optionsToWriteOnly(t *testing.T) {
 				Config: testAccAlertDestinationConfigMigrateOptions("supersecret-webhook3"),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(addr, "options", `{"channel":"#alerts","url":"https://example.com/slack-webhook/supersecret-webhook3","username":"Redash"}`),
+					testAccCheckIDUnchanged(addr, &id),
+					testAccCheckAPIAlertDestination(addr, map[string]string{
+						"url":     "--------",
+						"channel": "#alerts",
+					}),
 				),
 			},
 			{
@@ -139,6 +164,34 @@ func TestAccAlertDestination_optionsToWriteOnly(t *testing.T) {
 			},
 		},
 	})
+}
+
+func testAccCaptureID(addr string, id *string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[addr]
+		if !ok {
+			return fmt.Errorf("not found: %s", addr)
+		}
+
+		*id = rs.Primary.ID
+
+		return nil
+	}
+}
+
+func testAccCheckIDUnchanged(addr string, id *string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[addr]
+		if !ok {
+			return fmt.Errorf("not found: %s", addr)
+		}
+
+		if rs.Primary.ID != *id {
+			return fmt.Errorf("%s was replaced: id %s -> %s", addr, *id, rs.Primary.ID)
+		}
+
+		return nil
+	}
 }
 
 func testAccCheckAPIAlertDestination(addr string, want map[string]string) resource.TestCheckFunc {
@@ -226,6 +279,19 @@ resource "redash_alert_destination" "my_dest_write_only" {
 const testAccAlertDestinationConfigWriteOnly2 = `
 resource "redash_alert_destination" "my_dest_write_only" {
   name = "my-dest-write-only"
+  type = "slack"
+  options_wo = jsonencode({
+    url      = "https://example.com/slack-webhook/supersecret-webhook2"
+    username = "Redash"
+    channel  = "#alerts2"
+  })
+  options_wo_version = 2
+}
+`
+
+const testAccAlertDestinationConfigWriteOnly2Renamed = `
+resource "redash_alert_destination" "my_dest_write_only" {
+  name = "my-dest-write-only-renamed"
   type = "slack"
   options_wo = jsonencode({
     url      = "https://example.com/slack-webhook/supersecret-webhook2"
